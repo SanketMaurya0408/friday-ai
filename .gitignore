@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Secrets and personal data: never commit these
+config/api_keys.json
+memory/long_term.json
+
+# Editors and agents
+.vscode/
+.idea/
+.claude/
+.agents/
+
+# OS
+.DS_Store
+Thumbs.db
