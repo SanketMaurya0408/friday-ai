@@ -71,7 +71,7 @@ def _parse_date(raw: str) -> str:
             return val.strftime("%Y-%m-%d")
 
     try:
-        import google.generativeai as genai
+        from core import gemini as genai
         genai.configure(api_key=_get_api_key())
         model    = genai.GenerativeModel("gemini-2.5-flash-lite")
         today_str = today.strftime("%Y-%m-%d")
@@ -181,7 +181,7 @@ def _parse_flights_with_gemini(
     Sends raw page text to Gemini and extracts structured flight data.
     Returns list of flight dicts.
     """
-    import google.generativeai as genai
+    from core import gemini as genai
 
     genai.configure(api_key=_get_api_key())
     model = genai.GenerativeModel(

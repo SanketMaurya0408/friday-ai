@@ -253,7 +253,7 @@ def _get_transcript(video_id: str) -> str | None:
 
 
 def _summarize_with_gemini(transcript: str, video_url: str) -> str:
-    import google.generativeai as genai
+    from core import gemini as genai
 
     genai.configure(api_key=_get_api_key())
     model = genai.GenerativeModel(

@@ -59,7 +59,7 @@ def _ask_gemini_for_desktop_action(task: str) -> str:
     Asks Gemini to generate safe Python/pyautogui code
     to accomplish a desktop-related task.
     """
-    import google.generativeai as genai
+    from core import gemini as genai
 
     genai.configure(api_key=_get_api_key())
     model = genai.GenerativeModel("gemini-2.5-flash")
