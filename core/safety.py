@@ -1,13 +1,19 @@
 """Safety checks for tools that touch the user's machine.
 
 Pure Python with no OS or network calls, so every rule here is unit-testable on any
-platform. It is not wired into ``actions/`` yet; ``tests/test_safety.py`` documents the
-behaviour it guarantees.
+platform. ``tests/test_safety.py`` documents the behaviour it guarantees.
 
-Two controls:
+Three controls:
 
 * ``resolve_in_workspace`` keeps file paths inside a chosen workspace folder.
+* ``resolve_user_path`` builds on it for the file tools: changes stay inside the user's
+  home folder, a few sensitive folders are off limits, and the home folder and its
+  standard folders cannot be deleted, moved or renamed.
 * ``classify_command`` sorts a shell command into read-only, needs-approval, or blocked.
+
+``actions/file_controller.py`` uses ``resolve_user_path`` for every change it makes, and
+``actions/cmd_control.py`` uses ``classify_command`` for commands that did not come from
+its own templates.
 
 Pattern matching cannot make an arbitrary shell command safe. Treat these checks as one
 layer next to explicit user approval and a restricted workspace, never as a sandbox.
@@ -22,9 +28,23 @@ from pathlib import Path
 
 MAX_COMMAND_LENGTH = 500
 
+# Folders directly under the home folder that the file tools never change: credentials,
+# and AppData, which holds the Windows Startup folder (a persistence route).
+PROTECTED_HOME_FOLDERS = (".ssh", ".gnupg", ".aws", "AppData")
+# Folders that may be used but not deleted, moved or renamed themselves.
+STANDARD_HOME_FOLDERS = ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos")
+
+# Windows paths are case-insensitive, so compare folder names in lower case.
+_PROTECTED = frozenset(name.lower() for name in PROTECTED_HOME_FOLDERS)
+_STANDARD = frozenset(name.lower() for name in STANDARD_HOME_FOLDERS)
+
 
 class WorkspaceEscapeError(ValueError):
     """A path resolved to a location outside the approved workspace."""
+
+
+class ProtectedPathError(WorkspaceEscapeError):
+    """A path is inside the workspace but the operation on it is not allowed."""
 
 
 def resolve_in_workspace(path: str | Path, workspace: str | Path) -> Path:
@@ -47,6 +67,31 @@ def resolve_in_workspace(path: str | Path, workspace: str | Path) -> Path:
     resolved = candidate.resolve()
     if not resolved.is_relative_to(root):
         raise WorkspaceEscapeError(f"{str(path)!r} is outside the workspace {str(root)!r}")
+    return resolved
+
+
+def resolve_user_path(path: str | Path, home: str | Path, *, destructive: bool = False) -> Path:
+    """Resolve a path the file tools are about to change.
+
+    The path must end up inside ``home`` (relative paths are taken relative to it) and
+    must not be inside one of ``PROTECTED_HOME_FOLDERS``. With ``destructive=True``
+    (delete, move or rename of the path itself) it also must not be the home folder or
+    one of ``STANDARD_HOME_FOLDERS``; the contents of those folders are fine.
+
+    Raises:
+        WorkspaceEscapeError: the path is outside ``home``.
+        ProtectedPathError: the path is inside ``home`` but not allowed for this operation.
+    """
+    resolved = resolve_in_workspace(path, home)
+    root = Path(home).expanduser().resolve()
+    parts = resolved.relative_to(root).parts
+    first = parts[0].lower() if parts else ""
+
+    if first in _PROTECTED:
+        raise ProtectedPathError(f"{parts[0]!r} is a protected folder")
+    if destructive and (not parts or (len(parts) == 1 and first in _STANDARD)):
+        what = "the home folder" if not parts else f"the {parts[0]!r} folder itself"
+        raise ProtectedPathError(f"refusing to delete, move or rename {what}")
     return resolved
 
 

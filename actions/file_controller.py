@@ -7,7 +7,26 @@ import subprocess
 import sys
 from pathlib import Path
 from datetime import datetime
-import send2trash
+
+from core.safety import WorkspaceEscapeError, resolve_user_path
+
+def _home() -> Path:
+    return Path.home()
+
+
+def _checked(raw, *, destructive: bool = False) -> Path:
+    """Resolve a path that is about to be changed; raises WorkspaceEscapeError if not allowed.
+
+    Changes must stay inside the user's home folder, away from credential and AppData
+    folders, and the home folder and its standard folders (Desktop, Documents, ...) cannot
+    themselves be deleted, moved or renamed. See core.safety.resolve_user_path.
+    """
+    return resolve_user_path(raw, _home(), destructive=destructive)
+
+
+def _blocked(error: Exception) -> str:
+    return f"Blocked for safety: {error}"
+
 
 def _get_desktop() -> Path:
     return Path.home() / "Desktop"
@@ -120,39 +139,41 @@ def list_files(path: str = "desktop", show_hidden: bool = False) -> str:
 
 def create_file(path: str, content: str = "") -> str:
     try:
-        target = Path(path).expanduser()
+        target = _checked(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         return f"File created: {target.name}"
+    except WorkspaceEscapeError as e:
+        return _blocked(e)
     except Exception as e:
         return f"Could not create file: {e}"
 
 
 def create_folder(path: str) -> str:
     try:
-        target = Path(path).expanduser()
+        target = _checked(path)
         target.mkdir(parents=True, exist_ok=True)
         return f"Folder created: {target}"
+    except WorkspaceEscapeError as e:
+        return _blocked(e)
     except Exception as e:
         return f"Could not create folder: {e}"
 
 
 def delete_file(path: str, confirm: bool = True) -> str:
     try:
-        target = Path(path).expanduser()
+        target = _checked(path, destructive=True)
         if not target.exists():
             return f"Not found: {path}"
         try:
-            send2trash.send2trash(str(target))
-            return f"Moved to Recycle Bin: {target.name}"
+            import send2trash
         except ImportError:
-            pass
-        if target.is_dir():
-            shutil.rmtree(target)
-            return f"Folder deleted permanently: {target.name}"
-        else:
-            target.unlink()
-            return f"File deleted permanently: {target.name}"
+            # Never fall back to a permanent delete: it cannot be undone.
+            return "Cannot delete: the send2trash package is not installed, so nothing was deleted."
+        send2trash.send2trash(str(target))
+        return f"Moved to Recycle Bin: {target.name}"
+    except WorkspaceEscapeError as e:
+        return _blocked(e)
     except PermissionError:
         return f"Permission denied: {path}"
     except Exception as e:
@@ -161,15 +182,18 @@ def delete_file(path: str, confirm: bool = True) -> str:
 
 def move_file(source: str, destination: str) -> str:
     try:
-        src = Path(source).expanduser()
+        src = _checked(source, destructive=True)
         dst = _resolve_path(destination)
         if not src.exists():
             return f"Source not found: {source}"
         if dst.is_dir():
             dst = dst / src.name
+        dst = _checked(dst)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dst))
         return f"Moved: {src.name} → {dst.parent.name}/"
+    except WorkspaceEscapeError as e:
+        return _blocked(e)
     except Exception as e:
         return f"Could not move: {e}"
 
@@ -182,26 +206,31 @@ def copy_file(source: str, destination: str) -> str:
             return f"Source not found: {source}"
         if dst.is_dir():
             dst = dst / src.name
+        dst = _checked(dst)
         dst.parent.mkdir(parents=True, exist_ok=True)
         if src.is_dir():
             shutil.copytree(str(src), str(dst))
         else:
             shutil.copy2(str(src), str(dst))
         return f"Copied: {src.name} → {dst.parent.name}/"
+    except WorkspaceEscapeError as e:
+        return _blocked(e)
     except Exception as e:
         return f"Could not copy: {e}"
 
 
 def rename_file(path: str, new_name: str) -> str:
     try:
-        target   = Path(path).expanduser()
-        new_path = target.parent / new_name
+        target   = _checked(path, destructive=True)
+        new_path = _checked(target.parent / new_name)
         if not target.exists():
             return f"Not found: {path}"
         if new_path.exists():
             return f"A file named '{new_name}' already exists."
         target.rename(new_path)
         return f"Renamed: {target.name} → {new_name}"
+    except WorkspaceEscapeError as e:
+        return _blocked(e)
     except Exception as e:
         return f"Could not rename: {e}"
 
@@ -223,13 +252,15 @@ def read_file(path: str, max_chars: int = 3000) -> str:
 
 def write_file(path: str, content: str, append: bool = False) -> str:
     try:
-        target = Path(path).expanduser()
+        target = _checked(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         mode = "a" if append else "w"
         with open(target, mode, encoding="utf-8") as f:
             f.write(content)
         action = "Appended to" if append else "Written to"
         return f"{action}: {target.name}"
+    except WorkspaceEscapeError as e:
+        return _blocked(e)
     except Exception as e:
         return f"Could not write file: {e}"
 

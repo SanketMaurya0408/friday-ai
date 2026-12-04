@@ -1,13 +1,16 @@
 import os
+import sys
 
 import pytest
 
 from core.safety import (
     MAX_COMMAND_LENGTH,
+    ProtectedPathError,
     Risk,
     WorkspaceEscapeError,
     classify_command,
     resolve_in_workspace,
+    resolve_user_path,
 )
 
 # ── Workspace paths ────────────────────────────────────────────────────────────
@@ -186,3 +189,80 @@ def test_safe_looking_program_given_by_path_is_not_trusted():
 def test_classification_is_case_insensitive():
     assert classify_command("TASKLIST").risk is Risk.READ_ONLY
     assert classify_command("Remove-Item x").risk is Risk.BLOCKED
+
+
+# ── resolve_user_path ──────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def home(tmp_path):
+    root = tmp_path / "home"
+    root.mkdir()
+    return root
+
+
+def test_user_path_inside_home_is_allowed(home):
+    target = home / "Desktop" / "a.txt"
+    assert resolve_user_path(target, home) == target.resolve()
+
+
+def test_user_path_relative_is_taken_relative_to_home(home):
+    assert resolve_user_path("notes/a.txt", home) == (home / "notes" / "a.txt").resolve()
+
+
+@pytest.mark.parametrize("bad", ["../outside.txt", "Desktop/../../outside.txt", "\x00"])
+def test_user_path_outside_home_is_refused(home, bad):
+    with pytest.raises(WorkspaceEscapeError):
+        resolve_user_path(bad, home)
+
+
+def test_user_path_absolute_outside_home_is_refused(home, tmp_path):
+    with pytest.raises(WorkspaceEscapeError):
+        resolve_user_path(tmp_path / "elsewhere.txt", home)
+
+
+@pytest.mark.parametrize(
+    "protected",
+    [
+        ".ssh/authorized_keys", ".SSH/id_rsa", ".gnupg",
+        ".aws/credentials", "appdata/Roaming", "AppData",
+    ],
+)
+def test_user_path_in_protected_folders_is_refused(home, protected):
+    with pytest.raises(ProtectedPathError):
+        resolve_user_path(home / protected, home)
+
+
+@pytest.mark.parametrize(
+    "name", ["Desktop", "documents", "Downloads", "Pictures", "Music", "Videos"]
+)
+def test_standard_folders_cannot_be_deleted_moved_or_renamed(home, name):
+    with pytest.raises(ProtectedPathError):
+        resolve_user_path(home / name, home, destructive=True)
+    # ...but writing into them is fine, and so is a plain write to the folder path.
+    assert resolve_user_path(home / name / "a.txt", home, destructive=True)
+    assert resolve_user_path(home / name, home)
+
+
+def test_home_itself_cannot_be_deleted_moved_or_renamed(home):
+    with pytest.raises(ProtectedPathError):
+        resolve_user_path(home, home, destructive=True)
+
+
+def test_other_top_level_folders_can_be_deleted(home):
+    assert resolve_user_path(home / "old_stuff", home, destructive=True)
+
+
+def test_protected_path_error_is_a_workspace_escape_error():
+    assert issubclass(ProtectedPathError, WorkspaceEscapeError)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="creating symlinks needs elevated rights on Windows"
+)
+def test_user_path_symlink_pointing_out_of_home_is_refused(home, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (home / "link").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(WorkspaceEscapeError):
+        resolve_user_path(home / "link" / "a.txt", home)
