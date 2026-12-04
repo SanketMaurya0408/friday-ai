@@ -73,7 +73,8 @@ friday-ai/
 ├── agent/               planner, executor, task queue, error handler
 ├── memory/              long-term memory and config helpers
 ├── config/              API key configuration (example file only is tracked)
-├── core/prompt.txt      system prompt
+├── core/                system prompt, Gemini text adapter (gemini.py), safety checks (safety.py)
+├── tests/               pytest suite and secrets guard
 ├── requirements.txt
 └── setup.py
 ```

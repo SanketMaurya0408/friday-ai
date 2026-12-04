@@ -2,7 +2,11 @@ import subprocess
 import sys
 import json
 import re
+import shlex
+import tempfile
 from pathlib import Path
+
+from core.safety import Risk, classify_command
 
 
 def get_base_dir():
@@ -66,7 +70,9 @@ def _find_hardcoded(task: str) -> str | None:
     
     if "notepad" in task_lower or any(ext in task_lower for ext in [".txt", ".log", ".md", ".csv"]):
         file_match = re.search(r'[\"\']?([\S]+\.(?:txt|log|md|csv|json|xml))[\"\']?', task, re.IGNORECASE)
-        if file_match:
+        if file_match and not re.search(r'[&|<>^"%]', file_match.group(1)):
+            # Filenames with shell characters are ignored so they cannot break out of the
+            # quoted notepad command below.
             filename = file_match.group(1)
             desktop  = Path.home() / "Desktop"
             filepath = Path(filename) if Path(filename).is_absolute() else desktop / filename
@@ -96,15 +102,25 @@ BLOCKED_PATTERNS = [
 _BLOCKED_RE = re.compile("|".join(BLOCKED_PATTERNS), re.IGNORECASE)
 
 
-def _is_safe(command: str) -> tuple[bool, str]:
+def _is_safe(command: str, strict: bool = False) -> tuple[bool, str]:
+    """Check a command against the blocklist.
+
+    ``strict=True`` also applies core.safety.classify_command, which rejects chaining,
+    redirection, encoded or remote code and destructive commands the blocklist misses.
+    Use it for any command that was not written by hand in this file.
+    """
     match = _BLOCKED_RE.search(command)
     if match:
         return False, f"Blocked pattern: '{match.group()}'"
+    if strict:
+        verdict = classify_command(command)
+        if verdict.risk is Risk.BLOCKED:
+            return False, f"Blocked: {verdict.reason}"
     return True, "OK"
 
 def _ask_gemini(task: str) -> str:
     try:
-        import google.generativeai as genai
+        from core import gemini as genai
         genai.configure(api_key=_get_api_key())
         model = genai.GenerativeModel("gemini-2.5-flash-lite")
 
@@ -163,21 +179,33 @@ def _run_silent(command: str, timeout: int = 20) -> str:
         return f"Execution error: {e}"
 
 
-def _run_visible(command: str) -> None:
+def _show_in_terminal(command: str, output: str) -> None:
+    """Show a finished command and its output in a new terminal window.
+
+    The command is never run again here: only the captured text is displayed.
+    """
     try:
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".txt", delete=False, encoding="utf-8"
+        ) as handle:
+            handle.write(f"> {command}\n\n{output}\n")
+            path = handle.name
+
         platform = _get_platform()
         if platform == "windows":
             subprocess.Popen(
-                f'cmd /k "{command}"',
-                creationflags=subprocess.CREATE_NEW_CONSOLE
+                ["cmd", "/k", "type", path],
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
             )
         elif platform == "macos":
             subprocess.Popen(["osascript", "-e",
-                f'tell application "Terminal" to do script "{command}"'])
+                f'tell application "Terminal" to do script "cat {shlex.quote(path)}"'])
         else:
             for term in ["gnome-terminal", "xterm", "konsole"]:
                 try:
-                    subprocess.Popen([term, "--", "bash", "-c", f"{command}; exec bash"])
+                    subprocess.Popen(
+                        [term, "--", "bash", "-c", f"cat {shlex.quote(path)}; exec bash"]
+                    )
                     break
                 except FileNotFoundError:
                     continue
@@ -198,9 +226,11 @@ def cmd_control(
     if not task and not command:
         return "Please describe what you want to do, sir."
 
+    trusted = False  # True only for commands built from this file's own templates
     if not command:
         command = _find_hardcoded(task)
         if command:
+            trusted = True
             print(f"[CMD] ⚡ Hardcoded: {command[:80]}")
         else:
             print(f"[CMD] 🤖 Gemini fallback for: {task}")
@@ -211,7 +241,7 @@ def cmd_control(
             if command.startswith("ERROR:"):
                 return f"Could not generate command: {command}"
 
-    safe, reason = _is_safe(command)
+    safe, reason = _is_safe(command, strict=not trusted)
     if not safe:
         return f"Blocked for safety: {reason}"
 
@@ -223,8 +253,8 @@ def cmd_control(
         return f"Opened: {command}"
 
     if visible:
-        _run_visible(command)
         output = _run_silent(command)
+        _show_in_terminal(command, output)
         return f"Terminal opened.\n\nOutput:\n{output}"
     else:
         return _run_silent(command)

@@ -25,7 +25,7 @@ def _get_api_key() -> str:
 
 
 def _get_model(model_name: str):
-    import google.generativeai as genai
+    from core import gemini as genai
     genai.configure(api_key=_get_api_key())
     return genai.GenerativeModel(model_name)
 
