@@ -86,3 +86,7 @@ friday-ai/
 ## Author
 
 Built by [Sanket Maurya](https://github.com/SanketMaurya0408) · [Portfolio](https://sanket-verse.vercel.app)
+
+## License
+
+MIT. See [LICENSE](LICENSE).
