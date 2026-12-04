@@ -1,5 +1,7 @@
 # FRIDAY AI
 
+[![CI](https://github.com/SanketMaurya0408/friday-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/SanketMaurya0408/friday-ai/actions/workflows/ci.yml)
+
 A voice-first desktop assistant for Windows, built on the Gemini Live API. Talk to it, and it acts: it searches the web, drives the browser, controls apps and system settings, reads your screen, manages files and remembers what matters to you.
 
 > Personal project, actively developed. It can run commands and control your desktop, so run it on a machine you trust.
@@ -75,6 +77,20 @@ friday-ai/
 ├── requirements.txt
 └── setup.py
 ```
+
+## Development
+
+```bash
+pip install -r requirements-dev.txt
+ruff check .     # lint
+pytest           # unit tests
+```
+
+The tests cover the pure-Python parts (task queue, safety rules, repository hygiene), so they run on Linux, macOS and Windows without a microphone or API key. CI runs them on every push and pull request.
+
+- `core/safety.py` holds workspace-path validation and command classification (read-only, needs approval, blocked). It is tested but not yet wired into the tools in `actions/`.
+- `tests/test_cmd_control_blocklist.py` records what today's command blocklist catches and, as strict `xfail` tests, what it misses.
+- `tests/test_repo_hygiene.py` fails the build if API keys, `memory/long_term.json` or bytecode get committed.
 
 ## Known limitations
 
