@@ -5,6 +5,8 @@ import re
 import time
 from pathlib import Path
 
+from core.safety import resolve_in_workspace
+
 
 def get_base_dir():
     if getattr(sys, "frozen", False):
@@ -217,7 +219,8 @@ Code for {file_path}:"""
         response = model.generate_content(prompt)
         code = _strip_fences(response.text)
 
-        full_path = project_dir / file_path
+        # The path comes from the model's plan: keep it inside the project folder
+        full_path = resolve_in_workspace(file_path, project_dir)
         full_path.parent.mkdir(parents=True, exist_ok=True)
         full_path.write_text(code, encoding="utf-8")
 
@@ -415,7 +418,7 @@ Fixed code for {fix_path}:"""
             response = model.generate_content(prompt)
             fixed = _strip_fences(response.text)
 
-            full_path = project_dir / fix_path
+            full_path = resolve_in_workspace(fix_path, project_dir)
             full_path.parent.mkdir(parents=True, exist_ok=True)
             full_path.write_text(fixed, encoding="utf-8")
 

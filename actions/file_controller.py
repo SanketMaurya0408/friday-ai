@@ -8,7 +8,12 @@ import sys
 from pathlib import Path
 from datetime import datetime
 
-from core.safety import WorkspaceEscapeError, resolve_user_path
+from core.safety import (
+    WorkspaceEscapeError,
+    resolve_for_read,
+    resolve_user_path,
+    sensitive_names,
+)
 
 def _home() -> Path:
     return Path.home()
@@ -22,6 +27,15 @@ def _checked(raw, *, destructive: bool = False) -> Path:
     themselves be deleted, moved or renamed. See core.safety.resolve_user_path.
     """
     return resolve_user_path(raw, _home(), destructive=destructive)
+
+
+def _checked_read(raw) -> Path:
+    """Resolve a path that is about to be read, opened or copied from.
+
+    Refuses credential folders and secret-looking files (API keys, .env, private keys).
+    See core.safety.resolve_for_read.
+    """
+    return resolve_for_read(raw, _home())
 
 
 def _blocked(error: Exception) -> str:
@@ -99,6 +113,11 @@ def open_file(path: str, name: str = "") -> str:
             f"Could not find '{searched}'. "
             f"Try specifying the full path, e.g. C:\\Users\\YourName\\Documents\\{searched}"
         )
+
+    try:
+        target = _checked_read(target)
+    except WorkspaceEscapeError as e:
+        return _blocked(e)
 
     try:
         if sys.platform == "win32":
@@ -200,7 +219,7 @@ def move_file(source: str, destination: str) -> str:
 
 def copy_file(source: str, destination: str) -> str:
     try:
-        src = Path(source).expanduser()
+        src = _checked_read(source)
         dst = _resolve_path(destination)
         if not src.exists():
             return f"Source not found: {source}"
@@ -209,7 +228,11 @@ def copy_file(source: str, destination: str) -> str:
         dst = _checked(dst)
         dst.parent.mkdir(parents=True, exist_ok=True)
         if src.is_dir():
-            shutil.copytree(str(src), str(dst))
+            # Skip secret-looking files (and, for the home folder, the protected folders)
+            shutil.copytree(
+                str(src), str(dst),
+                ignore=lambda directory, names: sensitive_names(directory, names, _home()),
+            )
         else:
             shutil.copy2(str(src), str(dst))
         return f"Copied: {src.name} → {dst.parent.name}/"
@@ -237,7 +260,7 @@ def rename_file(path: str, new_name: str) -> str:
 
 def read_file(path: str, max_chars: int = 3000) -> str:
     try:
-        target = Path(path).expanduser()
+        target = _checked_read(path)
         if not target.exists():
             return f"File not found: {path}"
         if not target.is_file():
@@ -246,6 +269,8 @@ def read_file(path: str, max_chars: int = 3000) -> str:
         if len(content) > max_chars:
             content = content[:max_chars] + f"\n\n... (truncated, {len(content)} total chars)"
         return content
+    except WorkspaceEscapeError as e:
+        return _blocked(e)
     except Exception as e:
         return f"Could not read file: {e}"
 

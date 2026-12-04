@@ -263,3 +263,93 @@ def test_dispatcher_write_outside_home_is_blocked(home, outside):
     )
     assert blocked(result)
     assert not (outside / "x.txt").exists()
+
+
+# ── reading, opening and copying secrets ───────────────────────────────────────
+
+
+def test_read_file_returns_an_ordinary_file(home):
+    (home / "Documents" / "a.txt").write_text("hello", encoding="utf-8")
+    assert fc.read_file(str(home / "Documents" / "a.txt")) == "hello"
+
+
+def test_read_file_outside_home_is_still_allowed(home, outside):
+    (outside / "a.txt").write_text("hello", encoding="utf-8")
+    assert fc.read_file(str(outside / "a.txt")) == "hello"
+
+
+def test_read_file_refuses_ssh_keys(home):
+    (home / ".ssh" / "id_rsa").write_text("PRIVATE", encoding="utf-8")
+    result = fc.read_file(str(home / ".ssh" / "id_rsa"))
+    assert blocked(result)
+    assert "PRIVATE" not in result
+
+
+def test_read_file_refuses_the_assistants_own_api_key_file(home, outside):
+    keys = outside / "friday" / "config" / "api_keys.json"
+    keys.parent.mkdir(parents=True)
+    keys.write_text('{"gemini_api_key": "AIza-secret"}', encoding="utf-8")
+    result = fc.read_file(str(keys))
+    assert blocked(result)
+    assert "AIza" not in result
+
+
+def test_read_file_allows_env_templates(home):
+    (home / "Documents" / ".env.example").write_text("KEY=", encoding="utf-8")
+    assert fc.read_file(str(home / "Documents" / ".env.example")) == "KEY="
+
+
+def test_dispatcher_read_of_a_secret_is_refused(home):
+    (home / "Desktop" / ".env").write_text("TOKEN=abc", encoding="utf-8")
+    result = fc.file_controller({"action": "read", "path": "desktop", "name": ".env"})
+    assert blocked(result)
+    assert "abc" not in result
+
+
+@pytest.fixture
+def launched(monkeypatch):
+    """Record what open_file tries to launch instead of starting a real application."""
+    calls = []
+    monkeypatch.setattr(fc.subprocess, "Popen", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(fc.os, "startfile", lambda path: calls.append(path), raising=False)
+    return calls
+
+
+def test_open_file_launches_an_ordinary_file(home, launched):
+    target = home / "Documents" / "a.txt"
+    target.write_text("x", encoding="utf-8")
+    assert fc.open_file(str(target)) == "Opened: a.txt"
+    assert len(launched) == 1
+
+
+def test_open_file_refuses_secrets_and_protected_folders(home, launched):
+    (home / ".ssh" / "id_rsa").write_text("PRIVATE", encoding="utf-8")
+    (home / "Desktop" / ".env").write_text("TOKEN=abc", encoding="utf-8")
+    assert blocked(fc.open_file(str(home / ".ssh" / "id_rsa")))
+    assert blocked(fc.open_file(str(home / ".ssh")))
+    assert blocked(fc.open_file("desktop", name=".env"))
+    assert launched == []
+
+
+def test_copy_of_a_secret_file_is_refused(home):
+    key = home / ".ssh" / "id_rsa"
+    key.write_text("PRIVATE", encoding="utf-8")
+    assert blocked(fc.copy_file(str(key), str(home / "Desktop")))
+    assert not (home / "Desktop" / "id_rsa").exists()
+
+
+def test_copying_a_folder_leaves_secret_files_behind(home):
+    project = home / "Documents" / "proj"
+    (project / "config").mkdir(parents=True)
+    (project / "main.py").write_text("print(1)", encoding="utf-8")
+    (project / "config" / "api_keys.json").write_text("{}", encoding="utf-8")
+    (project / ".env").write_text("TOKEN=abc", encoding="utf-8")
+    (project / ".env.example").write_text("TOKEN=", encoding="utf-8")
+
+    fc.copy_file(str(project), str(home / "Desktop" / "proj_copy"))
+
+    copied = home / "Desktop" / "proj_copy"
+    assert (copied / "main.py").exists()
+    assert (copied / ".env.example").exists()
+    assert not (copied / "config" / "api_keys.json").exists()
+    assert not (copied / ".env").exists()

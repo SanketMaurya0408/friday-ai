@@ -9,8 +9,11 @@ from core.safety import (
     Risk,
     WorkspaceEscapeError,
     classify_command,
+    is_sensitive_file,
+    resolve_for_read,
     resolve_in_workspace,
     resolve_user_path,
+    sensitive_names,
 )
 
 # ── Workspace paths ────────────────────────────────────────────────────────────
@@ -266,3 +269,86 @@ def test_user_path_symlink_pointing_out_of_home_is_refused(home, tmp_path):
     (home / "link").symlink_to(outside, target_is_directory=True)
     with pytest.raises(WorkspaceEscapeError):
         resolve_user_path(home / "link" / "a.txt", home)
+
+
+# ── is_sensitive_file / resolve_for_read / sensitive_names ─────────────────────
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "api_keys.json", "config/API_KEYS.json", ".env", ".env.local", ".env.production",
+        "id_rsa", "id_ed25519", "server.pem", "SERVER.KEY", "cert.p12", "vault.kdbx",
+        ".netrc", ".git-credentials",
+    ],
+)
+def test_secret_looking_files_are_sensitive(name):
+    assert is_sensitive_file(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "notes.txt", "api_keys.example.json", ".env.example", ".env.sample", "id_rsa.pub",
+        "monkey.png", "keys.txt", "environment.md",
+    ],
+)
+def test_ordinary_files_and_templates_are_not_sensitive(name):
+    assert not is_sensitive_file(name)
+
+
+def test_reading_an_ordinary_file_is_allowed_inside_and_outside_home(home, tmp_path):
+    assert resolve_for_read(home / "Documents" / "a.txt", home)
+    assert resolve_for_read(tmp_path / "elsewhere.txt", home)  # reading is not confined to home
+
+
+def test_relative_read_paths_are_taken_relative_to_home(home):
+    assert resolve_for_read("notes.txt", home) == (home / "notes.txt").resolve()
+
+
+@pytest.mark.parametrize(
+    "target", [".ssh/id_rsa", ".ssh", ".aws/credentials", "AppData/Local/x.db"]
+)
+def test_reading_protected_folders_is_refused(home, target):
+    with pytest.raises(ProtectedPathError):
+        resolve_for_read(home / target, home)
+
+
+@pytest.mark.parametrize("where", ["config/api_keys.json", "Desktop/.env", "Documents/site.pem"])
+def test_reading_secret_looking_files_is_refused_anywhere_in_home(home, where):
+    with pytest.raises(ProtectedPathError):
+        resolve_for_read(home / where, home)
+
+
+def test_reading_a_secret_looking_file_outside_home_is_refused(home, tmp_path):
+    with pytest.raises(ProtectedPathError):
+        resolve_for_read(tmp_path / "project" / "config" / "api_keys.json", home)
+
+
+def test_read_with_a_nul_byte_is_refused(home):
+    with pytest.raises(WorkspaceEscapeError):
+        resolve_for_read("a\x00b", home)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="creating symlinks needs elevated rights on Windows"
+)
+def test_harmless_looking_symlink_to_a_key_file_is_refused(home):
+    (home / ".ssh").mkdir()
+    key = home / ".ssh" / "id_rsa"
+    key.write_text("secret", encoding="utf-8")
+    (home / "Desktop").mkdir()
+    (home / "Desktop" / "notes.txt").symlink_to(key)
+    with pytest.raises(ProtectedPathError):
+        resolve_for_read(home / "Desktop" / "notes.txt", home)
+
+
+def test_sensitive_names_skips_secrets_everywhere(home):
+    names = ["a.txt", "api_keys.json", ".env", ".env.example", "Desktop"]
+    assert sensitive_names(home / "Projects", names, home) == {"api_keys.json", ".env"}
+
+
+def test_sensitive_names_skips_protected_folders_only_at_the_home_folder(home):
+    names = [".ssh", "AppData", "Documents"]
+    assert sensitive_names(home, names, home) == {".ssh", "AppData"}
+    assert sensitive_names(home / "Documents", names, home) == set()
