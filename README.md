@@ -89,7 +89,7 @@ pytest           # unit tests
 
 The tests cover the pure-Python parts (task queue, safety rules, repository hygiene), so they run on Linux, macOS and Windows without a microphone or API key. CI runs them on every push and pull request.
 
-- `core/safety.py` holds workspace-path validation and command classification (read-only, needs approval, blocked). It is tested but not yet wired into the tools in `actions/`.
+- `core/safety.py` holds path validation and command classification (read-only, needs approval, blocked). `actions/file_controller.py` uses it so that creating, writing, deleting, moving, copying into and renaming files only works inside your home folder; `.ssh`, `.gnupg`, `.aws` and `AppData` are off limits, and your home folder and its standard folders (Desktop, Documents, ...) cannot themselves be deleted, moved or renamed. Deletes go to the Recycle Bin and never fall back to a permanent delete. Reading files is not restricted yet.
 - `tests/test_cmd_control_blocklist.py` records what today's command blocklist catches and, as strict `xfail` tests, what it misses.
 - `tests/test_repo_hygiene.py` fails the build if API keys, `memory/long_term.json` or bytecode get committed.
 
