@@ -3,17 +3,20 @@
 Pure Python with no OS or network calls, so every rule here is unit-testable on any
 platform. ``tests/test_safety.py`` documents the behaviour it guarantees.
 
-Three controls:
+Four controls:
 
 * ``resolve_in_workspace`` keeps file paths inside a chosen workspace folder.
 * ``resolve_user_path`` builds on it for the file tools: changes stay inside the user's
   home folder, a few sensitive folders are off limits, and the home folder and its
   standard folders cannot be deleted, moved or renamed.
+* ``resolve_for_read`` is the read-side rule: credential folders and files that look like
+  secrets (API key files, ``.env``, private keys) cannot be read, opened or copied.
 * ``classify_command`` sorts a shell command into read-only, needs-approval, or blocked.
 
-``actions/file_controller.py`` uses ``resolve_user_path`` for every change it makes, and
-``actions/cmd_control.py`` uses ``classify_command`` for commands that did not come from
-its own templates.
+``actions/file_controller.py`` and ``actions/code_helper.py`` use the path checks,
+``actions/dev_agent.py`` keeps generated files inside the project folder with
+``resolve_in_workspace``, and ``actions/cmd_control.py`` uses ``classify_command`` for
+commands that did not come from its own templates.
 
 Pattern matching cannot make an arbitrary shell command safe. Treat these checks as one
 layer next to explicit user approval and a restricted workspace, never as a sandbox.
@@ -33,6 +36,15 @@ MAX_COMMAND_LENGTH = 500
 PROTECTED_HOME_FOLDERS = (".ssh", ".gnupg", ".aws", "AppData")
 # Folders that may be used but not deleted, moved or renamed themselves.
 STANDARD_HOME_FOLDERS = ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos")
+
+# File names that hold secrets wherever they are (matched case-insensitively), and
+# extensions of key and credential-store files. ``.env.example`` style templates are fine.
+SENSITIVE_FILE_NAMES = frozenset({
+    "api_keys.json", ".env", ".netrc", ".pypirc", ".git-credentials",
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+})
+SENSITIVE_FILE_SUFFIXES = (".pem", ".key", ".ppk", ".p12", ".pfx", ".kdbx")
+ENV_TEMPLATE_SUFFIXES = (".example", ".sample", ".template")
 
 # Windows paths are case-insensitive, so compare folder names in lower case.
 _PROTECTED = frozenset(name.lower() for name in PROTECTED_HOME_FOLDERS)
@@ -93,6 +105,58 @@ def resolve_user_path(path: str | Path, home: str | Path, *, destructive: bool =
         what = "the home folder" if not parts else f"the {parts[0]!r} folder itself"
         raise ProtectedPathError(f"refusing to delete, move or rename {what}")
     return resolved
+
+
+def is_sensitive_file(path: str | Path) -> bool:
+    """True if the file name looks like it holds secrets (API keys, .env, private keys)."""
+    name = Path(path).name.lower()
+    if name in SENSITIVE_FILE_NAMES or name.endswith(SENSITIVE_FILE_SUFFIXES):
+        return True
+    return name.startswith(".env.") and not name.endswith(ENV_TEMPLATE_SUFFIXES)
+
+
+def resolve_for_read(path: str | Path, home: str | Path) -> Path:
+    """Resolve a path the file tools are about to read, open or copy from.
+
+    Unlike ``resolve_user_path`` this allows paths anywhere (reading is harmless for most
+    files), but refuses files that look like secrets and anything inside one of
+    ``PROTECTED_HOME_FOLDERS``. Relative paths are taken relative to ``home``. Both the
+    name that was asked for and the name it resolves to are checked, so a harmless-looking
+    symlink to a key file is refused too.
+
+    Raises:
+        WorkspaceEscapeError: the path contains a NUL byte.
+        ProtectedPathError: the path is a protected folder or a sensitive file.
+    """
+    if "\x00" in str(path):
+        raise WorkspaceEscapeError("path contains a NUL byte")
+
+    root = Path(home).expanduser().resolve()
+    candidate = Path(path).expanduser()
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    resolved = candidate.resolve()
+
+    if is_sensitive_file(candidate) or is_sensitive_file(resolved):
+        raise ProtectedPathError(f"{resolved.name!r} looks like a credentials file")
+    if resolved.is_relative_to(root):
+        parts = resolved.relative_to(root).parts
+        if parts and parts[0].lower() in _PROTECTED:
+            raise ProtectedPathError(f"{parts[0]!r} is a protected folder")
+    return resolved
+
+
+def sensitive_names(directory: str | Path, names: list[str], home: str | Path) -> set[str]:
+    """Names in ``directory`` that a recursive copy must skip (use as ``copytree(ignore=...)``).
+
+    Skips secret-looking files anywhere, and the protected folders when ``directory`` is
+    the home folder itself.
+    """
+    at_home = Path(directory).resolve() == Path(home).expanduser().resolve()
+    return {
+        name for name in names
+        if is_sensitive_file(name) or (at_home and name.lower() in _PROTECTED)
+    }
 
 
 class Risk(StrEnum):
