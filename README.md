@@ -1,107 +1,113 @@
-# Friday AI — Build Week 2026 Edition
+# FRIDAY AI
 
-Friday AI is a local desktop AI assistant for Windows that combines conversational AI, voice interaction, browser automation, screen understanding, memory, and controlled computer actions.
+[![CI](https://github.com/SanketMaurya0408/friday-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/SanketMaurya0408/friday-ai/actions/workflows/ci.yml)
 
-> This branch is the dedicated **OpenAI Build Week 2026** development line. The existing project is being upgraded into a safer, more reliable, and more transparent desktop agent.
+A voice-first desktop assistant for Windows, built on the Gemini Live API. Talk to it, and it acts: it searches the web, drives the browser, controls apps and system settings, reads your screen, manages files and remembers what matters to you.
 
-## Project goal
+> Personal project, actively developed. It can run commands and control your desktop, so run it on a machine you trust.
 
-Most desktop assistants can answer questions, but they cannot safely complete real work. Friday AI aims to bridge that gap by combining natural-language interaction with visible plans, explicit permission checks, controlled execution, verification, and recoverable changes.
+## Features
 
-## Current capabilities
+| Area | What it can do | Modules |
+| --- | --- | --- |
+| Voice | Real-time spoken conversation with the Gemini Live API (native audio model) | `main.py` |
+| Wake and mute | Double-clap to wake, automatic mute after a period of silence | `wake_manager.py` |
+| Agent | Plans multi-step tasks, executes them from a queue and recovers from errors | `agent/planner.py`, `executor.py`, `task_queue.py`, `error_handler.py` |
+| Web | Web search, live news, weather, flight search, YouTube playback and transcripts | `actions/web_search.py`, `news_action.py`, `weather_report.py`, `flight_finder.py`, `youtube_video.py` |
+| Browser | Automated browsing with Playwright | `actions/browser_control.py` |
+| Desktop | Open apps, change system settings, control the mouse and keyboard, run commands | `actions/open_app.py`, `computer_settings.py`, `computer_control.py`, `desktop.py`, `cmd_control.py` |
+| Vision | Understands what is on your screen | `actions/screen_processor.py` |
+| Files and code | File operations, coding help and a development agent | `actions/file_controller.py`, `code_helper.py`, `dev_agent.py` |
+| Productivity | Reminders and messaging | `actions/reminder.py`, `send_message.py` |
+| Memory | Saves and recalls long-term facts in a local JSON file | `memory/memory_manager.py` |
+| Interface | Custom Tkinter HUD | `ui.py` |
 
-- Voice and text interaction
-- Local Windows desktop control
-- Browser automation through Playwright
-- Screen capture and computer-vision utilities
-- Search and web-content extraction
-- Local memory support
-- File and application actions
-- Audio and notification integration
+## How it works
 
-## Build Week upgrade direction
-
-The Build Week edition will focus on a controlled engineering workflow:
-
-1. Select an approved project workspace.
-2. Inspect the project without modifying it.
-3. Generate a clear implementation plan.
-4. Show affected files, commands, risks, and rollback steps.
-5. Require approval before sensitive actions.
-6. Apply bounded changes only inside the workspace.
-7. Run verification commands and tests.
-8. Present the final diff and result.
-9. Restore the checkpoint when verification fails.
-
-## Safety principles
-
-- No silent destructive actions
-- No access outside the approved workspace
-- No credential collection or exposure
-- No command execution without validation
-- Explicit approval for sensitive or dangerous operations
-- Activity history and human-readable results
-- Fail-closed behavior when permission context is missing
-
-## Technology
-
-- Python
-- Google GenAI integration in the current base project
-- Playwright
-- OpenCV and MSS
-- PyAutoGUI, PyWinAuto, and Windows audio APIs
-- Local JSON/file-based memory utilities
-
-The Build Week branch will add a meaningful OpenAI-powered workflow rather than using OpenAI only as a basic chat replacement.
-
-## Installation
-
-### Requirements
-
-- Windows 10 or Windows 11
-- Python 3.11 recommended
-- A microphone for voice features
-- A supported browser
-
-### Setup
-
-```powershell
-git clone https://github.com/SanketMaurya0408/friday-ai.git
-cd friday-ai
-git checkout build-week-2026
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python setup.py
+```text
+ microphone ──► main.py ──► Gemini Live API (audio in / audio out)
+                  │                 │
+                  │          tool calls (JSON)
+                  ▼                 ▼
+             wake_manager      actions/*  ◄── agent/planner ► executor ► task_queue
+                  │                 │
+                  ▼                 ▼
+                ui.py        memory/memory_manager ► memory/long_term.json
 ```
 
-Copy `.env.example` to `.env`, add only the API keys required by the features you enable, and never commit `.env`.
+The model decides which tool to call, `main.py` runs the matching function in `actions/`, and the result goes back into the conversation. Longer requests go through the planner, which breaks them into steps for the executor.
 
-Run the application:
+## Requirements
 
-```powershell
+- Windows 10 or 11 (the desktop control relies on `pywinauto`, `comtypes` and `pycaw`)
+- Python 3.11 or newer
+- A microphone and speakers
+- A [Gemini API key](https://aistudio.google.com/apikey)
+- Optional: a [NewsData.io](https://newsdata.io) key for the news tool
+
+## Setup
+
+```bash
+git clone https://github.com/SanketMaurya0408/friday-ai.git
+cd friday-ai
+python setup.py        # installs requirements and Playwright browsers
 python main.py
 ```
 
-## Planned submission material
+On first launch the interface asks for your Gemini API key and saves it to `config/api_keys.json`. To configure keys by hand, copy `config/api_keys.example.json` to `config/api_keys.json` and fill it in.
 
-- Architecture diagram
-- Permission-flow screenshots
-- Two-to-three-minute demo video
-- Installation walkthrough
-- Before/after Build Week changelog
-- Verification report
+## Configuration and privacy
 
-## Build Week work log
+- `config/api_keys.json` and `memory/long_term.json` are listed in `.gitignore`. Keep it that way so keys and personal memory are never committed.
+- Conversation audio is processed by the Gemini API, so this is a cloud-backed assistant, not an offline one.
+- Memory is stored locally in `memory/long_term.json`. Facts are extracted with a Gemini model before they are saved.
 
-All competition-specific work should be committed to the `build-week-2026` branch so that prior work and new work remain clearly separated.
+## Project structure
 
-See [`BUILD_WEEK_PLAN.md`](BUILD_WEEK_PLAN.md) for the execution roadmap.
+```text
+friday-ai/
+├── main.py              entry point: audio loop, tool declarations, dispatch
+├── ui.py                Tkinter interface
+├── wake_manager.py      double-clap wake and auto-mute
+├── actions/             one module per tool (browser, desktop, news, weather, ...)
+├── agent/               planner, executor, task queue, error handler
+├── memory/              long-term memory and config helpers
+├── config/              API key configuration (example file only is tracked)
+├── core/                system prompt, Gemini text adapter (gemini.py), safety checks (safety.py)
+├── tests/               pytest suite and secrets guard
+├── requirements.txt
+└── setup.py
+```
 
-## Status
+## Development
 
-**Active development — not yet ready for final judging.**
+```bash
+pip install -r requirements-dev.txt
+ruff check .     # lint
+pytest           # unit tests
+```
+
+The tests cover the pure-Python parts (task queue, safety rules, repository hygiene), so they run on Linux, macOS and Windows without a microphone or API key. CI runs them on every push and pull request.
+
+- `core/safety.py` holds path validation and command classification (read-only, needs approval, blocked). `actions/file_controller.py` uses it so that creating, writing, deleting, moving, copying into and renaming files only works inside your home folder; `.ssh`, `.gnupg`, `.aws` and `AppData` are off limits, and your home folder and its standard folders (Desktop, Documents, ...) cannot themselves be deleted, moved or renamed. Deletes go to the Recycle Bin and never fall back to a permanent delete. Reading files is not restricted yet.
+- `tests/test_cmd_control_blocklist.py` records what today's command blocklist catches and, as strict `xfail` tests, what it misses.
+- `tests/test_repo_hygiene.py` fails the build if API keys, `memory/long_term.json` or bytecode get committed.
+
+## Roadmap
+
+The planned approval workflow (approved workspace, plan preview, checkpoints, rollback) and the Build Week checklist are in [BUILD_WEEK_PLAN.md](BUILD_WEEK_PLAN.md).
+
+## Known limitations
+
+- Windows only; some tools have no Linux or macOS equivalent yet.
+- Needs an internet connection and a Gemini API key.
+- Free-tier Gemini rate limits apply.
+- Desktop and command tools act with your user permissions, so review what you ask it to do.
 
 ## Author
 
-Sanket Maurya
+Built by [Sanket Maurya](https://github.com/SanketMaurya0408) · [Portfolio](https://sanket-verse.vercel.app)
+
+## License
+
+MIT. See [LICENSE](LICENSE).

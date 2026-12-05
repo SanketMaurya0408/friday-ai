@@ -1,26 +1,44 @@
 # Python
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Secrets and personal data: never commit these
+config/api_keys.json
+memory/long_term.json
+
+# Editors and agents
+.vscode/
+.idea/
+.claude/
+.agents/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Added from the build-week-2026 branch
+
+# Python
 *.pyd
 *.so
-.pytest_cache/
 .mypy_cache/
-.ruff_cache/
 .coverage
 htmlcov/
 
 # Virtual environments
-.venv/
-venv/
 env/
 
 # Secrets and local configuration
-.env
-.env.*
-!.env.example
 config/api_keys.local.json
-*.pem
-*.key
 
 # Local data and memory
 *.db
@@ -49,8 +67,4 @@ recordings/
 *.mp4
 
 # IDE and OS
-.vscode/
-.idea/
-.DS_Store
-Thumbs.db
 desktop.ini
