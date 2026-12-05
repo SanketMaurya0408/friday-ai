@@ -57,7 +57,7 @@ flowchart TB
 
 1. **Voice session.** `main.py` streams microphone audio to the Gemini Live API and plays the spoken reply. If the connection drops it reconnects automatically. While muted, `wake_manager.py` owns the microphone and listens only for a double clap; it also mutes Friday after 500 seconds of silence.
 2. **Tools.** The model can call 20 declared tools. `save_memory` is handled in `main.py`; the other 19 are functions in `actions/`, run on worker threads so the conversation never blocks.
-3. **Agent tasks.** For multi-step requests the model calls `agent_task`. The task goes into a priority queue and the executor asks Gemini for a plan, runs each step with the same tools, and on an error decides whether to retry (up to 3 attempts per step), skip, replan (up to 2 times) or abort. A step with no matching tool falls back to `generated_code` (see Known limitations).
+3. **Agent tasks.** For multi-step requests the model calls `agent_task`. The task goes into a priority queue and the executor asks Gemini for a plan, runs each step with the same tools, and on an error decides whether to retry (up to 3 attempts per step), skip, replan (up to 2 times) or abort. A step with no matching tool falls back to `generated_code` (off by default, see Known limitations).
 4. **Memory.** Facts are stored in `memory/long_term.json`, either when the model calls `save_memory` or when a Gemini model extracts them from a finished exchange. The file is loaded into the system prompt each time a session starts.
 5. **Safety layer.** `core/safety.py` is where the rules live: file tools and `code_helper` change files only inside your home folder, secrets and credential folders cannot be read, `dev_agent` keeps generated files inside the project folder, and `cmd_control` classifies commands that did not come from its own templates. See Development below for details.
 
@@ -85,6 +85,7 @@ On first launch the interface asks for your Gemini API key and saves it to `conf
 - `config/api_keys.json` and `memory/long_term.json` are listed in `.gitignore`. Keep it that way so keys and personal memory are never committed.
 - Conversation audio is processed by the Gemini API, so this is a cloud-backed assistant, not an offline one.
 - Memory is stored locally in `memory/long_term.json`. Facts are extracted with a Gemini model before they are saved.
+- `config/settings.json` (optional, git-ignored; start from `config/settings.example.json`) holds non-secret switches. Today that is `allow_generated_code`, which defaults to `false`.
 
 ## Project structure
 
@@ -123,7 +124,7 @@ The tests cover the pure-Python parts (task queue, safety rules, repository hygi
 - Needs an internet connection and a Gemini API key.
 - Free-tier Gemini rate limits apply.
 - Desktop and command tools act with your user permissions, so review what you ask it to do.
-- **Generated code is not sandboxed.** When an agent task has a step that no tool covers, the executor asks Gemini to write a Python script and runs it with your user permissions (120 second timeout). The file and command checks above do not apply to that script. Treat agent tasks as you would a script written by a stranger: run FRIDAY on a machine and account you trust, and watch what it does.
+- **Model-written Python is off by default.** If an agent step names a tool that does not exist (or has none), the executor can ask Gemini to write a Python script and run it with your user permissions (120 second timeout), without the file and command checks above. That is disabled unless `config/settings.json` contains `"allow_generated_code": true` (copy `config/settings.example.json`). Turn it on only on a machine and account you trust.
 - `desktop_control` also runs code written by the model, behind its own blocklist.
 
 ## Author
