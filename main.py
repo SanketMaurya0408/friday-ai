@@ -952,7 +952,7 @@ class SmartRunner:
         if self.ui.muted:
             return
         if self._current_jarvis:
-            self._current_jarvis.speak("Going quiet sir. Clap or say Friday to wake me.")
+            self._current_jarvis.speak("Going quiet sir. Double-clap to wake me.")
             time.sleep(2.5)
         self.ui.muted = True
         self.ui._draw_mute_button()
