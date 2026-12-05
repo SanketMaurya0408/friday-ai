@@ -12,6 +12,8 @@ def get_base_dir() -> Path:
 BASE_DIR    = get_base_dir()
 CONFIG_DIR  = BASE_DIR / "config"
 CONFIG_FILE = CONFIG_DIR / "api_keys.json"
+# Non-secret switches. Missing, unreadable or malformed means every switch is at its default.
+SETTINGS_FILE = CONFIG_DIR / "settings.json"
 
 
 def ensure_config_dir() -> None:
@@ -48,6 +50,18 @@ def load_api_keys() -> dict:
     except Exception as e:
         print(f"❌ Failed to load api_keys.json: {e}")
         return {}
+
+
+def load_settings() -> dict:
+    try:
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def get_setting(name: str, default=None):
+    return load_settings().get(name, default)
 
 
 def get_gemini_key() -> str | None:
