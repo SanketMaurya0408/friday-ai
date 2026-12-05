@@ -93,6 +93,10 @@ The tests cover the pure-Python parts (task queue, safety rules, repository hygi
 - `tests/test_cmd_control_blocklist.py` records what today's command blocklist catches and, as strict `xfail` tests, what it misses.
 - `tests/test_repo_hygiene.py` fails the build if API keys, `memory/long_term.json` or bytecode get committed.
 
+## Roadmap
+
+The planned approval workflow (approved workspace, plan preview, checkpoints, rollback) and the Build Week checklist are in [BUILD_WEEK_PLAN.md](BUILD_WEEK_PLAN.md).
+
 ## Known limitations
 
 - Windows only; some tools have no Linux or macOS equivalent yet.
