@@ -22,20 +22,44 @@ A voice-first desktop assistant for Windows, built on the Gemini Live API. Talk 
 | Memory | Saves and recalls long-term facts in a local JSON file | `memory/memory_manager.py` |
 | Interface | Custom Tkinter HUD | `ui.py` |
 
-## How it works
+## Architecture
 
-```text
- microphone ──► main.py ──► Gemini Live API (audio in / audio out)
-                  │                 │
-                  │          tool calls (JSON)
-                  ▼                 ▼
-             wake_manager      actions/*  ◄── agent/planner ► executor ► task_queue
-                  │                 │
-                  ▼                 ▼
-                ui.py        memory/memory_manager ► memory/long_term.json
+```mermaid
+flowchart TB
+    subgraph PC["Your Windows PC"]
+        MIC(["Microphone"])
+        WAKE["wake_manager.py<br/>double-clap wake, auto-mute"]
+        MAIN["main.py<br/>voice session + tool dispatch"]
+        UI["ui.py<br/>Tkinter HUD"]
+        TOOLS["actions/*<br/>19 tools"]
+        QUEUE["agent/task_queue.py<br/>one task at a time"]
+        EXEC["agent/executor.py<br/>plan, run steps, recover"]
+        SAFE{{"core/safety.py<br/>path and command checks"}}
+        MEM[("memory/long_term.json")]
+    end
+    LIVE["Gemini Live API<br/>speech in, speech out, tool calls"]
+    TEXT["Gemini text models<br/>planner, error handler, memory extraction"]
+
+    MIC --> MAIN
+    WAKE -. "wakes when muted" .-> MAIN
+    MAIN <--> LIVE
+    MAIN --> UI
+    MAIN -- "tool call" --> TOOLS
+    MAIN -- "agent_task" --> QUEUE
+    QUEUE --> EXEC
+    EXEC -- "each plan step" --> TOOLS
+    EXEC <--> TEXT
+    MAIN -- "extracts facts" --> TEXT
+    MAIN -- "save_memory" --> MEM
+    MEM -- "loaded at session start" --> MAIN
+    TOOLS -- "file, code and command tools" --> SAFE
 ```
 
-The model decides which tool to call, `main.py` runs the matching function in `actions/`, and the result goes back into the conversation. Longer requests go through the planner, which breaks them into steps for the executor.
+1. **Voice session.** `main.py` streams microphone audio to the Gemini Live API and plays the spoken reply. If the connection drops it reconnects automatically. While muted, `wake_manager.py` owns the microphone and listens only for a double clap; it also mutes Friday after 500 seconds of silence.
+2. **Tools.** The model can call 20 declared tools. `save_memory` is handled in `main.py`; the other 19 are functions in `actions/`, run on worker threads so the conversation never blocks.
+3. **Agent tasks.** For multi-step requests the model calls `agent_task`. The task goes into a priority queue and the executor asks Gemini for a plan, runs each step with the same tools, and on an error decides whether to retry (up to 3 attempts per step), skip, replan (up to 2 times) or abort. A step with no matching tool falls back to `generated_code` (see Known limitations).
+4. **Memory.** Facts are stored in `memory/long_term.json`, either when the model calls `save_memory` or when a Gemini model extracts them from a finished exchange. The file is loaded into the system prompt each time a session starts.
+5. **Safety layer.** `core/safety.py` is where the rules live: file tools and `code_helper` change files only inside your home folder, secrets and credential folders cannot be read, `dev_agent` keeps generated files inside the project folder, and `cmd_control` classifies commands that did not come from its own templates. See Development below for details.
 
 ## Requirements
 
@@ -99,6 +123,8 @@ The tests cover the pure-Python parts (task queue, safety rules, repository hygi
 - Needs an internet connection and a Gemini API key.
 - Free-tier Gemini rate limits apply.
 - Desktop and command tools act with your user permissions, so review what you ask it to do.
+- **Generated code is not sandboxed.** When an agent task has a step that no tool covers, the executor asks Gemini to write a Python script and runs it with your user permissions (120 second timeout). The file and command checks above do not apply to that script. Treat agent tasks as you would a script written by a stranger: run FRIDAY on a machine and account you trust, and watch what it does.
+- `desktop_control` also runs code written by the model, behind its own blocklist.
 
 ## Author
 
