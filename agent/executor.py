@@ -10,6 +10,7 @@ from typing import Callable
 
 from agent.planner       import create_plan, replan
 from agent.error_handler import analyze_error, generate_fix, ErrorDecision
+from memory.config_manager import get_setting
 
 
 def get_base_dir() -> Path:
@@ -26,7 +27,27 @@ def _get_api_key() -> str:
     with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
         return json.load(f)["gemini_api_key"]
 
+class GeneratedCodeDisabled(RuntimeError):
+    """The step needs model-written Python, which is switched off (the default)."""
+
+
+DISABLED_MESSAGE = (
+    "Running custom Python written by the model is turned off. "
+    "To allow it, set allow_generated_code to true in config/settings.json."
+)
+
+
+def generated_code_allowed() -> bool:
+    """True only if config/settings.json sets allow_generated_code to JSON true."""
+    return get_setting("allow_generated_code", False) is True
+
+
 def _run_generated_code(description: str, speak: Callable | None = None) -> str:
+    # The script runs with the user's permissions and none of the file or command checks,
+    # so it is opt-in. Checked first: nothing is generated or run while it is off.
+    if not generated_code_allowed():
+        raise GeneratedCodeDisabled(DISABLED_MESSAGE)
+
     from core import gemini as genai
 
     if speak:
@@ -263,6 +284,7 @@ class AgentExecutor:
         print(f"\n[Executor] 🎯 Goal: {goal}")
 
         replan_attempts = 0
+        notified_disabled = False
         completed_steps = []
         step_results    = {} 
         plan            = create_plan(goal)
@@ -305,6 +327,21 @@ class AgentExecutor:
                         completed_steps.append(step)
                         print(f"[Executor] ✅ Step {step_num} done: {str(result)[:100]}")
                         step_ok = True
+                        break
+
+                    except GeneratedCodeDisabled as e:
+                        # Not an ordinary failure: no retries and no error analysis.
+                        # Go straight to a replan so the plan can use a real tool.
+                        print(f"[Executor] 🔒 Step {step_num}: {e}")
+                        if speak and not notified_disabled:
+                            speak(
+                                "I can't run custom code for that step, sir, because it is "
+                                "turned off. You can allow it in config/settings.json."
+                            )
+                            notified_disabled = True
+                        failed_step  = step
+                        failed_error = str(e)
+                        success      = False
                         break
 
                     except Exception as e:

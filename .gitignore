@@ -13,6 +13,7 @@ venv/
 
 # Secrets and personal data: never commit these
 config/api_keys.json
+config/settings.json
 memory/long_term.json
 
 # Editors and agents
