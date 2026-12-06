@@ -18,6 +18,12 @@ import re
 import time
 from pathlib import Path
 
+from core.safety import (
+    WorkspaceEscapeError,
+    resolve_for_read,
+    resolve_user_path,
+)
+
 
 def get_base_dir():
     if getattr(sys, "frozen", False):
@@ -69,7 +75,10 @@ def _resolve_save_path(output_path: str, language: str) -> Path:
 def _read_file(file_path: str) -> tuple[str, str]:
     if not file_path:
         return "", "No file path provided."
-    p = Path(file_path)
+    try:
+        p = resolve_for_read(file_path, Path.home())
+    except WorkspaceEscapeError as e:
+        return "", f"Blocked for safety: {e}"
     if not p.exists():
         return "", f"File not found: {file_path}"
     try:
@@ -80,9 +89,12 @@ def _read_file(file_path: str) -> tuple[str, str]:
 
 def _save_file(path: Path, content: str) -> str:
     try:
+        path = resolve_user_path(path, Path.home())
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
         return f"Saved to: {path}"
+    except WorkspaceEscapeError as e:
+        return f"Blocked for safety: {e}"
     except Exception as e:
         return f"Could not save: {e}"
 
@@ -178,7 +190,9 @@ Code:"""
     response = model.generate_content(prompt)
     code     = _clean_code(response.text)
     path     = _resolve_save_path(output_path, lang)
-    _save_file(path, code)
+    status   = _save_file(path, code)
+    if not status.startswith("Saved"):
+        raise OSError(status)
     return code, path
 
 
@@ -505,9 +519,12 @@ Be specific and actionable. If you see an error message, quote it exactly."""
             if code_match:
                 fixed_code = code_match.group(1).strip()
                 save_path  = Path(file_path)
-                _save_file(save_path, fixed_code)
-                analysis += f"\n\n✅ Fixed code has been saved to: {file_path}"
-                print(f"[Code] ✅ Fixed code saved: {file_path}")
+                status     = _save_file(save_path, fixed_code)
+                if status.startswith("Saved"):
+                    analysis += f"\n\n✅ Fixed code has been saved to: {file_path}"
+                    print(f"[Code] ✅ Fixed code saved: {file_path}")
+                else:
+                    analysis += f"\n\n⚠️ Fixed code was not saved. {status}"
 
         return analysis
 
