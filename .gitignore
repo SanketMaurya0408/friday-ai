@@ -25,3 +25,47 @@ memory/long_term.json
 # OS
 .DS_Store
 Thumbs.db
+
+# Added from the build-week-2026 branch
+
+# Python
+*.pyd
+*.so
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+env/
+
+# Secrets and local configuration
+config/api_keys.local.json
+
+# Local data and memory
+*.db
+*.sqlite
+*.sqlite3
+*.log
+memory/*.json
+!memory/example*.json
+
+# Build output
+dist/
+build/
+*.spec
+*.egg-info/
+
+# Playwright and test output
+test-results/
+playwright-report/
+blob-report/
+
+# Media and captures
+screenshots/
+recordings/
+*.wav
+*.mp3
+*.mp4
+
+# IDE and OS
+desktop.ini
